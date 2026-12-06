@@ -1,0 +1,217 @@
+@implements IDisposable
+@inject ChatApiClient ApiClient
+
+<div class="d-flex flex-column" style="height: 100%;">
+    <div class="pa-3 pb-2">
+        <div class="d-flex align-center justify-space-between mb-2">
+            <MudText Typo="Typo.h6">Konwersacje</MudText>
+            <MudButton Variant="Variant.Outlined"
+                       Color="Color.Primary"
+                       Size="Size.Small"
+                       StartIcon="@Icons.Material.Filled.GroupAdd"
+                       OnClick="OnNewGroupClicked">
+                Nowa grupa
+            </MudButton>
+        </div>
+
+        <MudTextField T="string"
+                      Value="_searchQuery"
+                      ValueChanged="OnSearchQueryChangedAsync"
+                      Placeholder="Szukaj użytkowników..."
+                      Variant="Variant.Outlined"
+                      Margin="Margin.Dense"
+                      Immediate="true"
+                      Clearable="true"
+                      Adornment="Adornment.Start"
+                      AdornmentIcon="@Icons.Material.Filled.Search" />
+    </div>
+
+    <MudDivider />
+
+    <div class="flex-grow-1 overflow-y-auto">
+        @if (!string.IsNullOrWhiteSpace(_searchQuery))
+        {
+            <div class="px-3 pt-2 pb-1">
+                <MudText Typo="Typo.caption" Color="Color.Secondary">Wyniki wyszukiwania</MudText>
+            </div>
+
+            @if (_isSearching)
+            {
+                <div class="d-flex justify-center pa-4">
+                    <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+                </div>
+            }
+            else if (_searchResults.Count == 0)
+            {
+                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="pa-4 text-center">
+                    Nie znaleziono użytkowników dla „@_searchQuery”.
+                </MudText>
+            }
+            else
+            {
+                <MudList T="UserDto" Dense="true" Class="py-0">
+                    @foreach (var user in _searchResults)
+                    {
+                        <MudListItem T="UserDto" OnClick="@(() => SelectUserAsync(user))">
+                            <div class="d-flex align-center gap-3">
+                                <MudAvatar Color="Color.Secondary" Size="Size.Small">
+                                    @GetInitial(user.UserName)
+                                </MudAvatar>
+                                <div class="flex-grow-1" style="min-width: 0;">
+                                    <MudText Typo="Typo.body2" Class="text-truncate">@user.UserName</MudText>
+                                    <MudText Typo="Typo.caption" Color="@(user.IsOnline ? Color.Success : Color.Secondary)">
+                                        @(user.IsOnline ? "Online" : "Offline")
+                                    </MudText>
+                                </div>
+                                <span class="status-dot @(user.IsOnline ? "status-dot-online" : "status-dot-offline")"></span>
+                            </div>
+                        </MudListItem>
+                    }
+                </MudList>
+            }
+        }
+        else if (IsLoading)
+        {
+            <div class="d-flex justify-center pa-6">
+                <MudProgressCircular Indeterminate="true" Size="Size.Medium" Color="Color.Primary" />
+            </div>
+        }
+        else if (Chats.Count == 0)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="pa-4 text-center">
+                Brak aktywnych rozmów. Wyszukaj użytkownika powyżej lub utwórz nową grupę.
+            </MudText>
+        }
+        else
+        {
+            <MudList T="ChatSummaryDto" Dense="true" Class="py-0">
+                @foreach (var chat in Chats)
+                {
+                    var isActive = ActiveChatId == chat.Id;
+                    <MudListItem T="ChatSummaryDto"
+                                 Class="@(isActive ? "conversation-item-active" : null)"
+                                 OnClick="@(() => OnChatSelected.InvokeAsync(chat.Id))">
+                        <div class="d-flex align-center gap-3">
+                            <MudAvatar Color="@(chat.IsGroup ? Color.Secondary : Color.Primary)" Size="Size.Medium">
+                                @if (chat.IsGroup)
+                                {
+                                    <MudIcon Icon="@Icons.Material.Filled.Group" Size="Size.Small" />
+                                }
+                                else
+                                {
+                                    @GetInitial(chat.DisplayName)
+                                }
+                            </MudAvatar>
+
+                            <div class="flex-grow-1" style="min-width: 0;">
+                                <div class="d-flex align-center justify-space-between gap-2">
+                                    <div class="d-flex align-center gap-1" style="min-width: 0;">
+                                        <span class="status-dot @(chat.IsOnline ? "status-dot-online" : "status-dot-offline")"
+                                              title="@(chat.IsOnline ? "Online" : "Offline")"></span>
+                                        <MudText Typo="Typo.subtitle2" Class="text-truncate">
+                                            @chat.DisplayName
+                                        </MudText>
+                                    </div>
+                                    @if (chat.LastMessageAt.HasValue)
+                                    {
+                                        <MudText Typo="Typo.caption" Color="Color.Secondary" Style="flex-shrink: 0;">
+                                            @FormatTimestamp(chat.LastMessageAt.Value)
+                                        </MudText>
+                                    }
+                                </div>
+                                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="text-truncate">
+                                    @(string.IsNullOrWhiteSpace(chat.LastMessageContent) ? "Brak wiadomości" : chat.LastMessageContent)
+                                </MudText>
+                            </div>
+                        </div>
+                    </MudListItem>
+                }
+            </MudList>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<ChatSummaryDto> Chats { get; set; } = [];
+    [Parameter] public Guid? ActiveChatId { get; set; }
+    [Parameter] public bool IsLoading { get; set; }
+    [Parameter] public EventCallback<Guid> OnChatSelected { get; set; }
+    [Parameter] public EventCallback<UserDto> OnUserSelected { get; set; }
+    [Parameter] public EventCallback OnNewGroupClicked { get; set; }
+
+    private string _searchQuery = string.Empty;
+    private IReadOnlyList<UserDto> _searchResults = [];
+    private bool _isSearching;
+    private CancellationTokenSource? _searchCts;
+
+    private async Task OnSearchQueryChangedAsync(string value)
+    {
+        _searchQuery = value;
+
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        _searchCts = null;
+
+        if (string.IsNullOrWhiteSpace(_searchQuery))
+        {
+            _searchResults = [];
+            _isSearching = false;
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _searchCts = cts;
+        _isSearching = true;
+
+        try
+        {
+            await Task.Delay(300, cts.Token);
+            var result = await ApiClient.SearchUsersAsync(_searchQuery, cts.Token);
+            if (!cts.Token.IsCancellationRequested)
+            {
+                _searchResults = result.IsSuccess && result.Data is not null ? result.Data : [];
+            }
+        }
+        catch (TaskCanceledException)
+        {
+            // Poprzednie wyszukiwanie przerwane kolejnym znakiem
+        }
+        catch (OperationCanceledException)
+        {
+            // Anulowane przy zamknieciu komponentu
+        }
+        finally
+        {
+            if (_searchCts == cts)
+            {
+                _isSearching = false;
+            }
+        }
+    }
+
+    private async Task SelectUserAsync(UserDto user)
+    {
+        _searchCts?.Cancel();
+        _searchQuery = string.Empty;
+        _searchResults = [];
+        _isSearching = false;
+        await OnUserSelected.InvokeAsync(user);
+    }
+
+    private static string GetInitial(string name) =>
+        string.IsNullOrWhiteSpace(name) ? "?" : name.Trim()[0].ToString().ToUpperInvariant();
+
+    private static string FormatTimestamp(DateTime utcTime)
+    {
+        var local = DateTime.SpecifyKind(utcTime, DateTimeKind.Utc).ToLocalTime();
+        return local.Date == DateTime.Today
+            ? local.ToString("HH:mm")
+            : local.ToString("dd.MM");
+    }
+
+    public void Dispose()
+    {
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+    }
+}

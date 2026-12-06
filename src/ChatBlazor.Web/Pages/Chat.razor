@@ -1,0 +1,499 @@
+@page "/"
+@attribute [Authorize]
+@implements IAsyncDisposable
+@inject ChatApiClient ApiClient
+@inject ChatHubClient HubClient
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+
+<PageTitle>ChatBlazor</PageTitle>
+
+<MudDrawerContainer Class="chat-layout-container">
+    <MudDrawer @bind-Open="_drawerOpen"
+               Variant="DrawerVariant.Responsive"
+               Breakpoint="Breakpoint.Md"
+               Elevation="1"
+               Width="320px"
+               ClipMode="DrawerClipMode.Always">
+        <ConversationList Chats="_chats"
+                          ActiveChatId="_activeChatId"
+                          IsLoading="_isLoadingChats"
+                          OnChatSelected="SelectChatAsync"
+                          OnUserSelected="StartDirectChatAsync"
+                          OnNewGroupClicked="OpenCreateGroupDialogAsync" />
+    </MudDrawer>
+
+    <div style="height: 100%; overflow: hidden;">
+        <ChatWindow ActiveChat="ActiveChat"
+                    Messages="_messages"
+                    CurrentUserId="_currentUserId"
+                    IsLoadingMessages="_isLoadingMessages"
+                    IsLoadingOlder="_isLoadingOlder"
+                    HasMoreMessages="_hasMoreMessages"
+                    TypingUserNames="ActiveTypingUserNames"
+                    ScrollTrigger="_scrollTrigger"
+                    OnLoadOlderMessages="LoadOlderMessagesAsync"
+                    OnSendMessage="SendMessageAsync"
+                    OnTypingChanged="HandleTypingChangedAsync"
+                    OnToggleDrawer="ToggleDrawer" />
+    </div>
+</MudDrawerContainer>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthenticationStateTask { get; set; }
+
+    private readonly List<ChatSummaryDto> _chats = [];
+    private readonly List<MessageDto> _messages = [];
+    private readonly Dictionary<Guid, TypingEntry> _typingUsers = [];
+
+    private Guid _currentUserId;
+    private Guid? _activeChatId;
+    private bool _drawerOpen = true;
+    private bool _isLoadingChats = true;
+    private bool _isLoadingMessages;
+    private bool _isLoadingOlder;
+    private bool _hasMoreMessages;
+    private long? _nextBeforeId;
+    private int _scrollTrigger;
+    private bool _disposed;
+
+    private ChatSummaryDto? ActiveChat =>
+        _activeChatId.HasValue ? _chats.FirstOrDefault(c => c.Id == _activeChatId.Value) : null;
+
+    private IReadOnlyList<string> ActiveTypingUserNames =>
+        _typingUsers.Values.Select(t => t.UserName).ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthenticationStateTask is not null)
+        {
+            var authState = await AuthenticationStateTask;
+            var userIdClaim = authState.User.FindFirst(ClaimTypes.NameIdentifier)?.Value
+                ?? authState.User.FindFirst("sub")?.Value;
+
+            if (Guid.TryParse(userIdClaim, out var parsedId))
+            {
+                _currentUserId = parsedId;
+            }
+        }
+
+        HubClient.OnMessageReceived += HandleMessageReceived;
+        HubClient.OnUserStatusChanged += HandleUserStatusChanged;
+        HubClient.OnTypingReceived += HandleTypingReceived;
+        HubClient.OnChatCreated += HandleChatCreated;
+
+        await LoadChatsAsync();
+        await ConnectHubAsync();
+    }
+
+    private async Task ConnectHubAsync()
+    {
+        try
+        {
+            await HubClient.StartAsync();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Snackbar.Add("Nie udało się połączyć z serwerem czasu rzeczywistego.", Severity.Warning);
+        }
+    }
+
+    private async Task LoadChatsAsync()
+    {
+        _isLoadingChats = true;
+        try
+        {
+            var result = await ApiClient.GetChatsAsync();
+            if (!result.IsSuccess || result.Data is null)
+            {
+                Snackbar.Add(result.ErrorMessage ?? "Nie udało się pobrać listy konwersacji.", Severity.Error);
+                return;
+            }
+
+            _chats.Clear();
+            _chats.AddRange(result.Data);
+        }
+        finally
+        {
+            _isLoadingChats = false;
+        }
+    }
+
+    private async Task SelectChatAsync(Guid chatId)
+    {
+        if (_activeChatId == chatId && !_isLoadingMessages)
+        {
+            return;
+        }
+
+        _activeChatId = chatId;
+        ClearTypingIndicators();
+        _messages.Clear();
+        _hasMoreMessages = false;
+        _nextBeforeId = null;
+        _isLoadingMessages = true;
+
+        try
+        {
+            var result = await ApiClient.GetMessagesAsync(chatId);
+            if (!result.IsSuccess || result.Data is null)
+            {
+                Snackbar.Add(result.ErrorMessage ?? "Nie udało się pobrać wiadomości.", Severity.Error);
+                return;
+            }
+
+            // Sprawdzamy, czy uzytkownik w miedzyczasie nie przelaczyl czatu
+            if (_activeChatId != chatId)
+            {
+                return;
+            }
+
+            _messages.AddRange(result.Data.Messages);
+            _hasMoreMessages = result.Data.HasMore;
+            _nextBeforeId = result.Data.NextBeforeId;
+            _scrollTrigger++;
+        }
+        finally
+        {
+            if (_activeChatId == chatId)
+            {
+                _isLoadingMessages = false;
+            }
+        }
+    }
+
+    private async Task StartDirectChatAsync(UserDto user)
+    {
+        var result = await ApiClient.CreateDirectChatAsync(user.Id);
+        if (!result.IsSuccess || result.Data is null)
+        {
+            Snackbar.Add(result.ErrorMessage ?? "Nie udało się rozpocząć rozmowy.", Severity.Error);
+            return;
+        }
+
+        UpsertChatAtTop(result.Data);
+        await SelectChatAsync(result.Data.Id);
+    }
+
+    private async Task OpenCreateGroupDialogAsync()
+    {
+        var options = new DialogOptions
+        {
+            MaxWidth = MaxWidth.Small,
+            FullWidth = true,
+            CloseOnEscapeKey = true
+        };
+
+        var dialog = await DialogService.ShowAsync<CreateGroupDialog>("Nowa grupa", options);
+        var dialogResult = await dialog.Result;
+        if (dialogResult is null || dialogResult.Canceled || dialogResult.Data is not ChatSummaryDto createdChat)
+        {
+            return;
+        }
+
+        UpsertChatAtTop(createdChat);
+        Snackbar.Add($"Utworzono grupę „{createdChat.DisplayName}”.", Severity.Success);
+        await SelectChatAsync(createdChat.Id);
+    }
+
+    private async Task LoadOlderMessagesAsync()
+    {
+        if (!_activeChatId.HasValue || !_hasMoreMessages || _isLoadingOlder)
+        {
+            return;
+        }
+
+        var chatId = _activeChatId.Value;
+        _isLoadingOlder = true;
+
+        try
+        {
+            var result = await ApiClient.GetMessagesAsync(chatId, _nextBeforeId);
+            if (!result.IsSuccess || result.Data is null)
+            {
+                Snackbar.Add(result.ErrorMessage ?? "Nie udało się załadować starszych wiadomości.", Severity.Error);
+                return;
+            }
+
+            if (_activeChatId != chatId)
+            {
+                return;
+            }
+
+            var existingIds = _messages.Select(m => m.Id).ToHashSet();
+            var olderMessages = result.Data.Messages.Where(m => !existingIds.Contains(m.Id)).ToList();
+            if (olderMessages.Count > 0)
+            {
+                _messages.InsertRange(0, olderMessages);
+            }
+
+            _hasMoreMessages = result.Data.HasMore;
+            _nextBeforeId = result.Data.NextBeforeId;
+        }
+        finally
+        {
+            _isLoadingOlder = false;
+        }
+    }
+
+    private async Task SendMessageAsync(string content)
+    {
+        if (!_activeChatId.HasValue)
+        {
+            return;
+        }
+
+        var chatId = _activeChatId.Value;
+        var result = await ApiClient.SendMessageAsync(chatId, content);
+        if (!result.IsSuccess || result.Data is null)
+        {
+            Snackbar.Add(result.ErrorMessage ?? "Nie udało się wysłać wiadomości.", Severity.Error);
+            return;
+        }
+
+        ApplyIncomingMessage(result.Data);
+    }
+
+    private async Task HandleTypingChangedAsync(bool isTyping)
+    {
+        if (!_activeChatId.HasValue)
+        {
+            return;
+        }
+
+        await HubClient.SendTypingAsync(_activeChatId.Value, isTyping);
+    }
+
+    private void ToggleDrawer()
+    {
+        _drawerOpen = !_drawerOpen;
+    }
+
+    private void HandleMessageReceived(MessageDto message)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(async () =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            var chatExisted = ApplyIncomingMessage(message);
+            if (!chatExisted)
+            {
+                await LoadChatsAsync();
+            }
+
+            StateHasChanged();
+        });
+    }
+
+    private bool ApplyIncomingMessage(MessageDto message)
+    {
+        // Dopisujemy do aktywnego okna TYLKO gdy zgadza sie ChatId i bez duplikatow po Id
+        if (_activeChatId == message.ChatId && _messages.All(m => m.Id != message.Id))
+        {
+            _messages.Add(message);
+            _scrollTrigger++;
+            RemoveTypingUser(message.SenderId);
+        }
+
+        var index = _chats.FindIndex(c => c.Id == message.ChatId);
+        if (index < 0)
+        {
+            return false;
+        }
+
+        var updated = _chats[index] with
+        {
+            LastMessageContent = message.Content,
+            LastMessageAt = message.CreatedAt
+        };
+
+        _chats.RemoveAt(index);
+        _chats.Insert(0, updated);
+        return true;
+    }
+
+    private void HandleUserStatusChanged(Guid userId, bool isOnline)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            var changed = false;
+            for (var i = 0; i < _chats.Count; i++)
+            {
+                var chat = _chats[i];
+                var hasParticipant = chat.OtherUserId == userId || chat.Participants.Any(p => p.Id == userId);
+                if (!hasParticipant)
+                {
+                    continue;
+                }
+
+                var updatedParticipants = chat.Participants
+                    .Select(p => p.Id == userId ? p with { IsOnline = isOnline } : p)
+                    .ToList();
+
+                var chatOnline = chat.IsGroup
+                    ? updatedParticipants.Any(p => p.Id != _currentUserId && p.IsOnline)
+                    : isOnline;
+
+                _chats[i] = chat with
+                {
+                    IsOnline = chatOnline,
+                    Participants = updatedParticipants
+                };
+                changed = true;
+            }
+
+            if (changed)
+            {
+                StateHasChanged();
+            }
+        });
+    }
+
+    private void HandleTypingReceived(TypingNotificationDto notification)
+    {
+        if (_disposed || notification.UserId == _currentUserId || notification.ChatId != _activeChatId)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(() =>
+        {
+            if (_disposed || notification.ChatId != _activeChatId)
+            {
+                return;
+            }
+
+            if (!notification.IsTyping)
+            {
+                RemoveTypingUser(notification.UserId);
+                StateHasChanged();
+                return;
+            }
+
+            if (_typingUsers.TryGetValue(notification.UserId, out var existing))
+            {
+                existing.Cts.Cancel();
+                existing.Cts.Dispose();
+            }
+
+            var cts = new CancellationTokenSource();
+            _typingUsers[notification.UserId] = new TypingEntry(notification.UserName, cts);
+            _ = ExpireTypingAsync(notification.UserId, cts);
+            StateHasChanged();
+        });
+    }
+
+    private async Task ExpireTypingAsync(Guid userId, CancellationTokenSource cts)
+    {
+        try
+        {
+            await Task.Delay(3000, cts.Token);
+            if (_disposed || cts.Token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            await InvokeAsync(() =>
+            {
+                if (_typingUsers.TryGetValue(userId, out var current) && current.Cts == cts)
+                {
+                    _typingUsers.Remove(userId);
+                    cts.Dispose();
+                    StateHasChanged();
+                }
+            });
+        }
+        catch (TaskCanceledException)
+        {
+            // Zrestartowano albo anulowano wskaznik pisania
+        }
+        catch (OperationCanceledException)
+        {
+            // Anulowano przy zmianie czatu lub zamknieciu strony
+        }
+    }
+
+    private void HandleChatCreated(ChatSummaryDto chat)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (_chats.All(c => c.Id != chat.Id))
+            {
+                _chats.Insert(0, chat);
+                StateHasChanged();
+            }
+        });
+    }
+
+    private void UpsertChatAtTop(ChatSummaryDto chat)
+    {
+        var existingIndex = _chats.FindIndex(c => c.Id == chat.Id);
+        if (existingIndex >= 0)
+        {
+            _chats.RemoveAt(existingIndex);
+        }
+
+        _chats.Insert(0, chat);
+    }
+
+    private void RemoveTypingUser(Guid userId)
+    {
+        if (_typingUsers.Remove(userId, out var entry))
+        {
+            entry.Cts.Cancel();
+            entry.Cts.Dispose();
+        }
+    }
+
+    private void ClearTypingIndicators()
+    {
+        foreach (var entry in _typingUsers.Values)
+        {
+            entry.Cts.Cancel();
+            entry.Cts.Dispose();
+        }
+
+        _typingUsers.Clear();
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        HubClient.OnMessageReceived -= HandleMessageReceived;
+        HubClient.OnUserStatusChanged -= HandleUserStatusChanged;
+        HubClient.OnTypingReceived -= HandleTypingReceived;
+        HubClient.OnChatCreated -= HandleChatCreated;
+        ClearTypingIndicators();
+        return ValueTask.CompletedTask;
+    }
+
+    private sealed record TypingEntry(string UserName, CancellationTokenSource Cts);
+}

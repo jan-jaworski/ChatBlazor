@@ -1,0 +1,226 @@
+@implements IDisposable
+@inject ChatApiClient ApiClient
+
+<MudDialog>
+    <TitleContent>
+        <MudText Typo="Typo.h6">Nowa grupa</MudText>
+    </TitleContent>
+
+    <DialogContent>
+        <MudStack Spacing="3" Style="min-width: 320px;">
+            @if (!string.IsNullOrWhiteSpace(_errorMessage))
+            {
+                <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true">
+                    @_errorMessage
+                </MudAlert>
+            }
+
+            <MudTextField T="string"
+                          Label="Nazwa grupy"
+                          Placeholder="np. Zespół projektowy"
+                          Variant="Variant.Outlined"
+                          @bind-Value="_groupName"
+                          Immediate="true"
+                          MaxLength="100"
+                          Disabled="_isSubmitting" />
+
+            <MudTextField T="string"
+                          Value="_searchQuery"
+                          ValueChanged="OnSearchQueryChangedAsync"
+                          Label="Dodaj uczestników"
+                          Placeholder="Wpisz nazwę użytkownika..."
+                          Variant="Variant.Outlined"
+                          Margin="Margin.Dense"
+                          Immediate="true"
+                          Clearable="true"
+                          Disabled="_isSubmitting"
+                          Adornment="Adornment.Start"
+                          AdornmentIcon="@Icons.Material.Filled.Search" />
+
+            @if (_isSearching)
+            {
+                <div class="d-flex justify-center py-2">
+                    <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+                </div>
+            }
+            else if (_searchResults.Count > 0)
+            {
+                <MudPaper Outlined="true" Style="max-height: 180px; overflow-y: auto;">
+                    <MudList T="UserDto" Dense="true" Class="py-0">
+                        @foreach (var user in _searchResults)
+                        {
+                            <MudListItem T="UserDto" OnClick="@(() => AddParticipant(user))">
+                                <div class="d-flex align-center justify-space-between">
+                                    <MudText Typo="Typo.body2">@user.UserName</MudText>
+                                    <MudIcon Icon="@Icons.Material.Filled.Add" Size="Size.Small" Color="Color.Primary" />
+                                </div>
+                            </MudListItem>
+                        }
+                    </MudList>
+                </MudPaper>
+            }
+            else if (!string.IsNullOrWhiteSpace(_searchQuery))
+            {
+                <MudText Typo="Typo.caption" Color="Color.Secondary">
+                    Nie znaleziono pasujących użytkowników.
+                </MudText>
+            }
+
+            <div>
+                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-1">
+                    Wybrani uczestnicy (@_selectedUsers.Count) — wybierz co najmniej 2 osoby:
+                </MudText>
+
+                @if (_selectedUsers.Count > 0)
+                {
+                    <MudChipSet T="UserDto" AllClosable="true" OnClose="RemoveParticipantChip">
+                        @foreach (var user in _selectedUsers)
+                        {
+                            <MudChip T="UserDto" Value="user" Color="Color.Primary" Variant="Variant.Outlined">
+                                @user.UserName
+                            </MudChip>
+                        }
+                    </MudChipSet>
+                }
+            </div>
+        </MudStack>
+    </DialogContent>
+
+    <DialogActions>
+        <MudButton Variant="Variant.Text" Disabled="_isSubmitting" OnClick="Cancel">
+            Anuluj
+        </MudButton>
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Primary"
+                   Disabled="@(!CanSubmit || _isSubmitting)"
+                   OnClick="SubmitAsync">
+            @if (_isSubmitting)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                <span>Tworzenie...</span>
+            }
+            else
+            {
+                <span>Utwórz grupę</span>
+            }
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = default!;
+
+    private string _groupName = string.Empty;
+    private string _searchQuery = string.Empty;
+    private List<UserDto> _searchResults = [];
+    private readonly List<UserDto> _selectedUsers = [];
+    private bool _isSearching;
+    private bool _isSubmitting;
+    private string? _errorMessage;
+    private CancellationTokenSource? _searchCts;
+
+    private bool CanSubmit =>
+        _groupName.Trim().Length >= 2 && _selectedUsers.Count >= 2;
+
+    private async Task OnSearchQueryChangedAsync(string value)
+    {
+        _searchQuery = value;
+
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        _searchCts = null;
+
+        if (string.IsNullOrWhiteSpace(_searchQuery))
+        {
+            _searchResults = [];
+            _isSearching = false;
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _searchCts = cts;
+        _isSearching = true;
+
+        try
+        {
+            await Task.Delay(300, cts.Token);
+            var result = await ApiClient.SearchUsersAsync(_searchQuery, cts.Token);
+            if (!cts.Token.IsCancellationRequested)
+            {
+                var selectedIds = _selectedUsers.Select(u => u.Id).ToHashSet();
+                _searchResults = result.IsSuccess && result.Data is not null
+                    ? result.Data.Where(u => !selectedIds.Contains(u.Id)).ToList()
+                    : [];
+            }
+        }
+        catch (TaskCanceledException)
+        {
+            // Poprzednie wyszukiwanie przerwane kolejnym znakiem
+        }
+        catch (OperationCanceledException)
+        {
+            // Anulowane przy zamknieciu dialogu
+        }
+        finally
+        {
+            if (_searchCts == cts)
+            {
+                _isSearching = false;
+            }
+        }
+    }
+
+    private void AddParticipant(UserDto user)
+    {
+        if (_selectedUsers.All(u => u.Id != user.Id))
+        {
+            _selectedUsers.Add(user);
+        }
+
+        _searchResults.RemoveAll(u => u.Id == user.Id);
+    }
+
+    private void RemoveParticipantChip(MudChip<UserDto> chip)
+    {
+        if (chip.Value is not null)
+        {
+            _selectedUsers.RemoveAll(u => u.Id == chip.Value.Id);
+        }
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (!CanSubmit || _isSubmitting)
+        {
+            return;
+        }
+
+        _errorMessage = null;
+        _isSubmitting = true;
+
+        try
+        {
+            var participantIds = _selectedUsers.Select(u => u.Id).ToList();
+            var result = await ApiClient.CreateGroupChatAsync(_groupName.Trim(), participantIds);
+            if (!result.IsSuccess || result.Data is null)
+            {
+                _errorMessage = result.ErrorMessage ?? "Nie udało się utworzyć grupy.";
+                return;
+            }
+
+            MudDialog.Close(DialogResult.Ok(result.Data));
+        }
+        finally
+        {
+            _isSubmitting = false;
+        }
+    }
+
+    private void Cancel() => MudDialog.Cancel();
+
+    public void Dispose()
+    {
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+    }
+}

@@ -1,0 +1,226 @@
+@page "/register"
+@using System.ComponentModel.DataAnnotations
+@inject ChatApiClient ApiClient
+@inject JwtAuthStateProvider AuthStateProvider
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+
+<PageTitle>Rejestracja — ChatBlazor</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.ExtraSmall" Class="d-flex justify-center align-center" Style="min-height: calc(100vh - 64px);">
+    <MudPaper Elevation="3" Class="pa-6" Style="width: 100%;">
+        <MudStack Spacing="4">
+            <MudStack AlignItems="AlignItems.Center" Spacing="1">
+                <MudIcon Icon="@Icons.Material.Filled.PersonAdd" Color="Color.Primary" Size="Size.Large" />
+                <MudText Typo="Typo.h5">Rejestracja</MudText>
+                <MudText Typo="Typo.body2" Color="Color.Secondary">
+                    Utwórz nowe konto w ChatBlazor
+                </MudText>
+            </MudStack>
+
+            @if (!string.IsNullOrWhiteSpace(_errorMessage))
+            {
+                <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true">
+                    @_errorMessage
+                </MudAlert>
+            }
+
+            <MudForm @ref="_form" @onsubmit="SubmitAsync">
+                <MudStack Spacing="3">
+                    <MudTextField T="string"
+                                  Label="Nazwa użytkownika"
+                                  Placeholder="3–64 znaki"
+                                  Variant="Variant.Outlined"
+                                  @bind-Value="_userName"
+                                  Required="true"
+                                  RequiredError="Podaj nazwę użytkownika."
+                                  Validation="@(new Func<string, string?>(ValidateUserName))"
+                                  Immediate="true"
+                                  Disabled="_isSubmitting"
+                                  Adornment="Adornment.Start"
+                                  AdornmentIcon="@Icons.Material.Filled.Badge" />
+
+                    <MudTextField T="string"
+                                  Label="Adres e-mail"
+                                  Placeholder="jan@example.com"
+                                  Variant="Variant.Outlined"
+                                  InputType="InputType.Email"
+                                  @bind-Value="_email"
+                                  Required="true"
+                                  RequiredError="Podaj adres e-mail."
+                                  Validation="@(new Func<string, string?>(ValidateEmail))"
+                                  Immediate="true"
+                                  Disabled="_isSubmitting"
+                                  Adornment="Adornment.Start"
+                                  AdornmentIcon="@Icons.Material.Filled.Email" />
+
+                    <MudTextField T="string"
+                                  Label="Hasło"
+                                  Placeholder="Minimum 8 znaków"
+                                  Variant="Variant.Outlined"
+                                  @bind-Value="_password"
+                                  InputType="@(_showPassword ? InputType.Text : InputType.Password)"
+                                  Required="true"
+                                  RequiredError="Podaj hasło."
+                                  Validation="@(new Func<string, string?>(ValidatePassword))"
+                                  Immediate="true"
+                                  Disabled="_isSubmitting"
+                                  Adornment="Adornment.End"
+                                  AdornmentIcon="@(_showPassword ? Icons.Material.Filled.VisibilityOff : Icons.Material.Filled.Visibility)"
+                                  OnAdornmentClick="TogglePasswordVisibility" />
+
+                    <MudTextField T="string"
+                                  Label="Potwierdź hasło"
+                                  Placeholder="Powtórz hasło"
+                                  Variant="Variant.Outlined"
+                                  @bind-Value="_confirmPassword"
+                                  InputType="@(_showPassword ? InputType.Text : InputType.Password)"
+                                  Required="true"
+                                  RequiredError="Potwierdź hasło."
+                                  Validation="@(new Func<string, string?>(ValidateConfirmPassword))"
+                                  Immediate="true"
+                                  Disabled="_isSubmitting" />
+
+                    <MudButton Variant="Variant.Filled"
+                               Color="Color.Primary"
+                               FullWidth="true"
+                               Size="Size.Large"
+                               Disabled="_isSubmitting"
+                               OnClick="SubmitAsync">
+                        @if (_isSubmitting)
+                        {
+                            <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                            <span>Tworzenie konta...</span>
+                        }
+                        else
+                        {
+                            <span>Zarejestruj się</span>
+                        }
+                    </MudButton>
+                </MudStack>
+            </MudForm>
+
+            <MudDivider />
+
+            <MudText Typo="Typo.body2" Align="Align.Center">
+                Masz już konto?
+                <MudLink Href="/login" Color="Color.Primary">Zaloguj się</MudLink>
+            </MudText>
+        </MudStack>
+    </MudPaper>
+</MudContainer>
+
+@code {
+    private static readonly EmailAddressAttribute EmailValidator = new();
+
+    [CascadingParameter] private Task<AuthenticationState>? AuthenticationStateTask { get; set; }
+
+    private MudForm? _form;
+    private string _userName = string.Empty;
+    private string _email = string.Empty;
+    private string _password = string.Empty;
+    private string _confirmPassword = string.Empty;
+    private bool _showPassword;
+    private bool _isSubmitting;
+    private string? _errorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthenticationStateTask is null)
+        {
+            return;
+        }
+
+        var authState = await AuthenticationStateTask;
+        if (authState.User.Identity?.IsAuthenticated == true)
+        {
+            Navigation.NavigateTo("/", replace: true);
+        }
+    }
+
+    private void TogglePasswordVisibility()
+    {
+        _showPassword = !_showPassword;
+    }
+
+    private static string? ValidateUserName(string value)
+    {
+        var trimmed = value.Trim();
+        if (trimmed.Length < 3)
+        {
+            return "Nazwa użytkownika musi mieć co najmniej 3 znaki.";
+        }
+
+        if (trimmed.Length > 64)
+        {
+            return "Nazwa użytkownika może mieć maksymalnie 64 znaki.";
+        }
+
+        return null;
+    }
+
+    private static string? ValidateEmail(string value)
+    {
+        if (!EmailValidator.IsValid(value.Trim()))
+        {
+            return "Podaj poprawny adres e-mail.";
+        }
+
+        return null;
+    }
+
+    private static string? ValidatePassword(string value)
+    {
+        if (value.Length < 8)
+        {
+            return "Hasło musi mieć co najmniej 8 znaków.";
+        }
+
+        return null;
+    }
+
+    private string? ValidateConfirmPassword(string value)
+    {
+        if (!string.Equals(value, _password, StringComparison.Ordinal))
+        {
+            return "Hasła nie są takie same.";
+        }
+
+        return null;
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (_isSubmitting || _form is null)
+        {
+            return;
+        }
+
+        _errorMessage = null;
+        await _form.ValidateAsync();
+        if (!_form.IsValid)
+        {
+            return;
+        }
+
+        _isSubmitting = true;
+        try
+        {
+            var request = new RegisterRequest(_userName.Trim(), _email.Trim(), _password);
+            var result = await ApiClient.RegisterAsync(request);
+            if (!result.IsSuccess || result.Data is null)
+            {
+                _errorMessage = result.ErrorMessage ?? "Nie udało się utworzyć konta.";
+                return;
+            }
+
+            AuthStateProvider.NotifyAuthenticated(result.Data);
+            Snackbar.Add("Konto zostało utworzone. Witaj w ChatBlazor!", Severity.Success);
+            Navigation.NavigateTo("/", replace: true);
+        }
+        finally
+        {
+            _isSubmitting = false;
+        }
+    }
+}
