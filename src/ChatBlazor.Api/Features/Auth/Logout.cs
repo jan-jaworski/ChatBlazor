@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ChatBlazor.Api.DataAccess;
 using ChatBlazor.Api.Infrastructure;
 using ChatBlazor.Contracts.Auth;
@@ -25,13 +26,27 @@ internal static class Logout
     }
 
     private static async Task<Results<NoContent, InternalServerError>> Handle(
-        RefreshTokenRequest? request,
         HttpContext http,
         IDbConnectionFactory db,
         Serilog.ILogger log,
         CancellationToken ct)
     {
-        var refreshToken = http.Request.Cookies[JwtTokenService.RefreshTokenCookieName] ?? request?.RefreshToken;
+        var refreshToken = http.Request.Cookies[JwtTokenService.RefreshTokenCookieName];
+        if (string.IsNullOrWhiteSpace(refreshToken)
+            && http.Request.HasJsonContentType()
+            && http.Request.ContentLength is not 0)
+        {
+            try
+            {
+                var body = await http.Request.ReadFromJsonAsync<RefreshTokenRequest>(ct);
+                refreshToken = body?.RefreshToken;
+            }
+            catch (JsonException)
+            {
+                // Puste lub niepoprawne body traktujemy jak brak tokena
+            }
+        }
+
         JwtTokenService.DeleteRefreshTokenCookie(http.Response);
 
         if (string.IsNullOrWhiteSpace(refreshToken))

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ChatBlazor.Api.DataAccess;
 using ChatBlazor.Api.Infrastructure;
 using ChatBlazor.Contracts.Auth;
@@ -42,7 +43,6 @@ internal static class RefreshToken
     }
 
     private static async Task<Results<Ok<AuthResponse>, UnauthorizedHttpResult, InternalServerError>> Handle(
-        RefreshTokenRequest? request,
         HttpContext http,
         IDbConnectionFactory db,
         JwtTokenService tokens,
@@ -50,7 +50,22 @@ internal static class RefreshToken
         CancellationToken ct)
     {
         // Web: HttpOnly cookie, Mobile: token w body
-        var oldRefreshToken = http.Request.Cookies[JwtTokenService.RefreshTokenCookieName] ?? request?.RefreshToken;
+        var oldRefreshToken = http.Request.Cookies[JwtTokenService.RefreshTokenCookieName];
+        if (string.IsNullOrWhiteSpace(oldRefreshToken)
+            && http.Request.HasJsonContentType()
+            && http.Request.ContentLength is not 0)
+        {
+            try
+            {
+                var body = await http.Request.ReadFromJsonAsync<RefreshTokenRequest>(ct);
+                oldRefreshToken = body?.RefreshToken;
+            }
+            catch (JsonException)
+            {
+                // Puste lub niepoprawne body traktujemy jak brak tokena
+            }
+        }
+
         if (string.IsNullOrWhiteSpace(oldRefreshToken))
             return TypedResults.Unauthorized();
 
