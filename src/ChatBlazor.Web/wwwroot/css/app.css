@@ -53,8 +53,35 @@
         content: var(--blazor-load-percentage-text, "Ładowanie...");
     }
 
+.chat-app-main {
+    padding-top: 48px !important;
+}
+
 .chat-layout-container {
-    height: calc(100vh - var(--mud-appbar-height));
+    display: flex;
+    height: calc(100dvh - 48px);
+    width: 100%;
+    overflow: hidden;
+}
+
+.chat-sidebar {
+    width: 320px;
+    flex: 0 0 320px;
+    height: 100%;
+    overflow: hidden;
+    background-color: var(--mud-palette-drawer-background);
+    border-right: 1px solid var(--mud-palette-divider);
+}
+
+.chat-sidebar-header {
+    flex: 0 0 auto;
+    border-bottom: 1px solid var(--mud-palette-divider);
+}
+
+.chat-main-pane {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 100%;
     overflow: hidden;
 }
 

@@ -8,22 +8,30 @@
 
 <PageTitle>ChatBlazor</PageTitle>
 
-<MudDrawerContainer Class="chat-layout-container">
-    <MudDrawer @bind-Open="_drawerOpen"
-               Variant="DrawerVariant.Responsive"
-               Breakpoint="Breakpoint.Md"
-               Elevation="1"
-               Width="320px"
-               ClipMode="DrawerClipMode.Always">
+<div class="chat-layout-container">
+    <aside class="chat-sidebar d-none d-md-flex flex-column">
         <ConversationList Chats="_chats"
                           ActiveChatId="_activeChatId"
                           IsLoading="_isLoadingChats"
                           OnChatSelected="SelectChatAsync"
                           OnUserSelected="StartDirectChatAsync"
                           OnNewGroupClicked="OpenCreateGroupDialogAsync" />
+    </aside>
+
+    <MudDrawer @bind-Open="_drawerOpen"
+               Variant="DrawerVariant.Temporary"
+               Elevation="4"
+               Width="320px"
+               Class="d-md-none">
+        <ConversationList Chats="_chats"
+                          ActiveChatId="_activeChatId"
+                          IsLoading="_isLoadingChats"
+                          OnChatSelected="SelectChatFromDrawerAsync"
+                          OnUserSelected="StartDirectChatFromDrawerAsync"
+                          OnNewGroupClicked="OpenCreateGroupDialogAsync" />
     </MudDrawer>
 
-    <div style="height: 100%; overflow: hidden;">
+    <section class="chat-main-pane">
         <ChatWindow ActiveChat="ActiveChat"
                     Messages="_messages"
                     CurrentUserId="_currentUserId"
@@ -36,8 +44,8 @@
                     OnSendMessage="SendMessageAsync"
                     OnTypingChanged="HandleTypingChangedAsync"
                     OnToggleDrawer="ToggleDrawer" />
-    </div>
-</MudDrawerContainer>
+    </section>
+</div>
 
 @code {
     [CascadingParameter] private Task<AuthenticationState>? AuthenticationStateTask { get; set; }
@@ -48,7 +56,7 @@
 
     private Guid _currentUserId;
     private Guid? _activeChatId;
-    private bool _drawerOpen = true;
+    private bool _drawerOpen;
     private bool _isLoadingChats = true;
     private bool _isLoadingMessages;
     private bool _isLoadingOlder;
@@ -262,6 +270,18 @@
         }
 
         await HubClient.SendTypingAsync(_activeChatId.Value, isTyping);
+    }
+
+    private async Task SelectChatFromDrawerAsync(Guid chatId)
+    {
+        _drawerOpen = false;
+        await SelectChatAsync(chatId);
+    }
+
+    private async Task StartDirectChatFromDrawerAsync(UserDto user)
+    {
+        _drawerOpen = false;
+        await StartDirectChatAsync(user);
     }
 
     private void ToggleDrawer()

@@ -1,8 +1,8 @@
 @implements IDisposable
 @inject ChatApiClient ApiClient
 
-<div class="d-flex flex-column" style="height: 100%;">
-    <div class="pa-3 pb-2">
+<div class="d-flex flex-column" style="height: 100%; min-height: 0;">
+    <div class="pa-3 pb-2 chat-sidebar-header">
         <div class="d-flex align-center justify-space-between mb-2">
             <MudText Typo="Typo.h6">Konwersacje</MudText>
             <MudButton Variant="Variant.Outlined"
@@ -26,9 +26,7 @@
                       AdornmentIcon="@Icons.Material.Filled.Search" />
     </div>
 
-    <MudDivider />
-
-    <div class="flex-grow-1 overflow-y-auto">
+    <div class="flex-grow-1 overflow-y-auto" style="min-height: 0;">
         @if (!string.IsNullOrWhiteSpace(_searchQuery))
         {
             <div class="px-3 pt-2 pb-1">
