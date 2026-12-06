@@ -1,8 +1,20 @@
 using ChatBlazor.Api.DataAccess;
+using ChatBlazor.Api.Features.Auth;
+using ChatBlazor.Api.Features.Chats;
+using ChatBlazor.Api.Features.Messages;
+using ChatBlazor.Api.Features.Presence;
+using ChatBlazor.Api.Features.Users;
+using ChatBlazor.Api.Hubs;
+using ChatBlazor.Api.Infrastructure;
 using ChatBlazor.Api.Options;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
 using Scalar.AspNetCore;
 using Serilog;
 using Serilog.Events;
+using AspNetCorsOptions = Microsoft.AspNetCore.Cors.Infrastructure.CorsOptions;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -34,9 +46,58 @@ builder.Services.AddOptions<CorsOptions>()
         $"Brak {CorsOptions.SectionName}:AllowedOrigins")
     .ValidateOnStart();
 
-builder.Services.AddSingleton<IDbConnectionFactory, SqlConnectionFactory>();
+builder.Services.AddCors();
+builder.Services.AddOptions<AspNetCorsOptions>()
+    .Configure<IOptions<CorsOptions>>((cors, corsOptions) =>
+        cors.AddDefaultPolicy(policy => policy
+            .WithOrigins(corsOptions.Value.AllowedOrigins)
+            .AllowAnyHeader()
+            .AllowAnyMethod()
+            .AllowCredentials()));
 
-// Etap 2: CORS, JWT + SignalR, PresenceTracker, JwtTokenService, PasswordHasher, mapowanie slice'ow
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer();
+
+builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+    .Configure<IOptions<JwtOptions>>((options, jwtOptionsAccessor) =>
+    {
+        var jwt = jwtOptionsAccessor.Value;
+
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = jwt.Issuer,
+            ValidateAudience = true,
+            ValidAudience = jwt.Audience,
+            ValidateLifetime = true,
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = JwtTokenService.CreateSigningKey(jwt.SecretKey)
+        };
+
+        // WebSockets w przegladarce nie wysylaja naglowka Authorization — SignalR przekazuje token w query stringu
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                var accessToken = context.Request.Query["access_token"];
+                if (!string.IsNullOrEmpty(accessToken)
+                    && context.HttpContext.Request.Path.StartsWithSegments("/hubs/chat"))
+                {
+                    context.Token = accessToken;
+                }
+
+                return Task.CompletedTask;
+            }
+        };
+    });
+
+builder.Services.AddAuthorization();
+
+builder.Services.AddSingleton<IDbConnectionFactory, SqlConnectionFactory>();
+builder.Services.AddSingleton<IPresenceTracker, PresenceTracker>();
+builder.Services.AddSingleton<JwtTokenService>();
+builder.Services.AddSingleton<PasswordHasher<object>>();
+builder.Services.AddSignalR();
 
 var app = builder.Build();
 
@@ -49,6 +110,30 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+app.UseCors();
+app.UseAuthentication();
+app.UseAuthorization();
+
+// Auth
+app.MapRegister();
+app.MapLogin();
+app.MapRefreshToken();
+app.MapLogout();
+
+// Users
+app.MapSearchUsers();
+
+// Chats
+app.MapGetChats();
+app.MapCreateDirectChat();
+app.MapCreateGroupChat();
+
+// Messages
+app.MapGetChatMessages();
+app.MapSendMessage();
+
+// SignalR
+app.MapHub<ChatHub>("/hubs/chat");
 
 app.Run();
 
