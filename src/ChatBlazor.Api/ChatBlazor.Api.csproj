@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UserSecretsId>chatblazor-api-v2-7f3c2a9e-4b1d-4e8a-9c55-2d6b8f1e0a42</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ChatBlazor.Contracts\ChatBlazor.Contracts.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Dapper" Version="2.1.100" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.0" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.0.0" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
+    <PackageReference Include="Scalar.AspNetCore" Version="3.4.3" />
+    <PackageReference Include="Serilog.AspNetCore" Version="11.0.1" />
+  </ItemGroup>
+
+  <!-- Klasy sa domyslnie internal — testy potrzebuja do nich dostepu -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="ChatBlazor.UnitTests" />
+    <InternalsVisibleTo Include="ChatBlazor.IntegrationTests" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ChatBlazor.Api/ChatBlazor.Api.csproj" />
+    <Project Path="src/ChatBlazor.Contracts/ChatBlazor.Contracts.csproj" />
+    <Project Path="src/ChatBlazor.Web/ChatBlazor.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ChatBlazor.IntegrationTests/ChatBlazor.IntegrationTests.csproj" />
+    <Project Path="tests/ChatBlazor.UnitTests/ChatBlazor.UnitTests.csproj" />
+  </Folder>
+</Solution>
