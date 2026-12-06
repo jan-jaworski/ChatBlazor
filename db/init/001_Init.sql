@@ -1,4 +1,8 @@
 -- db/init/001_Init.sql
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
+GO
+
 IF DB_ID(N'ChatBlazor') IS NULL
 BEGIN
     CREATE DATABASE [ChatBlazor];
@@ -6,6 +10,8 @@ END
 GO
 
 USE [ChatBlazor];
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
 GO
 
 IF OBJECT_ID(N'dbo.Users', N'U') IS NULL
@@ -50,8 +56,12 @@ BEGIN
         DirectKey NVARCHAR(80)     NULL,
         CreatedAt DATETIME2(3)     NOT NULL CONSTRAINT DF_Chats_CreatedAt DEFAULT SYSUTCDATETIME()
     );
+END
+GO
 
-    -- Gwarancja unikalnosci czatu 1-na-1 niezaleznie od kolejnosci wywolan
+-- Gwarancja unikalnosci czatu 1-na-1 niezaleznie od kolejnosci wywolan
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'UX_Chats_DirectKey' AND object_id = OBJECT_ID(N'dbo.Chats'))
+BEGIN
     CREATE UNIQUE INDEX UX_Chats_DirectKey ON dbo.Chats (DirectKey) WHERE DirectKey IS NOT NULL;
 END
 GO
