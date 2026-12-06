@@ -4,7 +4,8 @@ using ChatBlazor.Contracts.Auth;
 
 namespace ChatBlazor.IntegrationTests;
 
-public sealed class AuthIntegrationTests(ApiTestFixture fixture) : IClassFixture<ApiTestFixture>, IAsyncLifetime
+[Collection(ApiIntegrationCollection.Name)]
+public sealed class AuthIntegrationTests(ApiTestFixture fixture) : IAsyncLifetime
 {
     public Task InitializeAsync() => fixture.ResetDatabaseAsync();
 

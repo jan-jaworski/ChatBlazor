@@ -10,10 +10,16 @@ using Microsoft.Extensions.Configuration;
 
 namespace ChatBlazor.IntegrationTests;
 
+[CollectionDefinition(Name)]
+public sealed class ApiIntegrationCollection : ICollectionFixture<ApiTestFixture>
+{
+    public const string Name = "ApiIntegration";
+}
+
 public sealed class ApiTestFixture : WebApplicationFactory<Program>, IAsyncLifetime
 {
     private const string DefaultConnectionString =
-        "Server=localhost,1433;Database=ChatBlazor_Test;User Id=sa;Password=ChatBlazor_Dev123!;TrustServerCertificate=True;";
+        "Server=127.0.0.1,1433;Database=ChatBlazor_Test;User Id=sa;Password=ChatBlazor_Dev123!;TrustServerCertificate=True;";
 
     private const string CleanupSql =
         """
@@ -95,16 +101,23 @@ public sealed class ApiTestFixture : WebApplicationFactory<Program>, IAsyncLifet
             return;
         }
 
-        // Pierwszy batch tworzy baze na masterze, kolejne tworza schemat w docelowej bazie
+        // Batche przed "USE [...]" (m.in. SET + CREATE DATABASE) na masterze, reszta w docelowej bazie
+        var useBatchIndex = batches.FindIndex(b => b.Contains($"USE [{databaseName}]", StringComparison.OrdinalIgnoreCase));
+        var masterBatches = useBatchIndex > 0 ? batches.Take(useBatchIndex) : batches.Take(1);
+        var dbBatches = useBatchIndex > 0 ? batches.Skip(useBatchIndex) : batches.Skip(1);
+
         await using (var masterConnection = new SqlConnection(masterBuilder.ConnectionString))
         {
             await masterConnection.OpenAsync();
-            await masterConnection.ExecuteAsync(batches[0]);
+            foreach (var batch in masterBatches)
+            {
+                await masterConnection.ExecuteAsync(batch);
+            }
         }
 
         await using var testConnection = new SqlConnection(_connectionString);
         await testConnection.OpenAsync();
-        foreach (var batch in batches.Skip(1))
+        foreach (var batch in dbBatches)
         {
             await testConnection.ExecuteAsync(batch);
         }

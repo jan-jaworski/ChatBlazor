@@ -6,7 +6,8 @@ using ChatBlazor.Contracts.Users;
 
 namespace ChatBlazor.IntegrationTests;
 
-public sealed class ChatsIntegrationTests(ApiTestFixture fixture) : IClassFixture<ApiTestFixture>, IAsyncLifetime
+[Collection(ApiIntegrationCollection.Name)]
+public sealed class ChatsIntegrationTests(ApiTestFixture fixture) : IAsyncLifetime
 {
     public Task InitializeAsync() => fixture.ResetDatabaseAsync();
 
