@@ -1,0 +1,146 @@
+@page "/login"
+@inject ChatApiClient ApiClient
+@inject JwtAuthStateProvider AuthStateProvider
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+
+<PageTitle>Logowanie — ChatBlazor</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.ExtraSmall" Class="d-flex justify-center align-center" Style="min-height: calc(100vh - 64px);">
+    <MudPaper Elevation="3" Class="pa-6" Style="width: 100%;">
+        <MudStack Spacing="4">
+            <MudStack AlignItems="AlignItems.Center" Spacing="1">
+                <MudIcon Icon="@Icons.Material.Filled.Forum" Color="Color.Primary" Size="Size.Large" />
+                <MudText Typo="Typo.h5">Logowanie</MudText>
+                <MudText Typo="Typo.body2" Color="Color.Secondary">
+                    Zaloguj się, aby przejść do swoich rozmów
+                </MudText>
+            </MudStack>
+
+            @if (!string.IsNullOrWhiteSpace(_errorMessage))
+            {
+                <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true">
+                    @_errorMessage
+                </MudAlert>
+            }
+
+            <MudForm @ref="_form" @onsubmit="SubmitAsync">
+                <MudStack Spacing="3">
+                    <MudTextField T="string"
+                                  Label="Nazwa użytkownika lub e-mail"
+                                  Placeholder="np. jan.kowalski"
+                                  Variant="Variant.Outlined"
+                                  @bind-Value="_login"
+                                  Required="true"
+                                  RequiredError="Podaj nazwę użytkownika lub adres e-mail."
+                                  Immediate="true"
+                                  Disabled="_isSubmitting"
+                                  Adornment="Adornment.Start"
+                                  AdornmentIcon="@Icons.Material.Filled.Person" />
+
+                    <MudTextField T="string"
+                                  Label="Hasło"
+                                  Placeholder="Wpisz hasło"
+                                  Variant="Variant.Outlined"
+                                  @bind-Value="_password"
+                                  InputType="@(_showPassword ? InputType.Text : InputType.Password)"
+                                  Required="true"
+                                  RequiredError="Podaj hasło."
+                                  Immediate="true"
+                                  Disabled="_isSubmitting"
+                                  Adornment="Adornment.End"
+                                  AdornmentIcon="@(_showPassword ? Icons.Material.Filled.VisibilityOff : Icons.Material.Filled.Visibility)"
+                                  OnAdornmentClick="TogglePasswordVisibility" />
+
+                    <MudButton Variant="Variant.Filled"
+                               Color="Color.Primary"
+                               FullWidth="true"
+                               Size="Size.Large"
+                               Disabled="_isSubmitting"
+                               OnClick="SubmitAsync">
+                        @if (_isSubmitting)
+                        {
+                            <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                            <span>Logowanie...</span>
+                        }
+                        else
+                        {
+                            <span>Zaloguj się</span>
+                        }
+                    </MudButton>
+                </MudStack>
+            </MudForm>
+
+            <MudDivider />
+
+            <MudText Typo="Typo.body2" Align="Align.Center">
+                Nie masz jeszcze konta?
+                <MudLink Href="/register" Color="Color.Primary">Zarejestruj się</MudLink>
+            </MudText>
+        </MudStack>
+    </MudPaper>
+</MudContainer>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthenticationStateTask { get; set; }
+
+    private MudForm? _form;
+    private string _login = string.Empty;
+    private string _password = string.Empty;
+    private bool _showPassword;
+    private bool _isSubmitting;
+    private string? _errorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthenticationStateTask is null)
+        {
+            return;
+        }
+
+        var authState = await AuthenticationStateTask;
+        if (authState.User.Identity?.IsAuthenticated == true)
+        {
+            Navigation.NavigateTo("/", replace: true);
+        }
+    }
+
+    private void TogglePasswordVisibility()
+    {
+        _showPassword = !_showPassword;
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (_isSubmitting || _form is null)
+        {
+            return;
+        }
+
+        _errorMessage = null;
+        await _form.ValidateAsync();
+        if (!_form.IsValid)
+        {
+            return;
+        }
+
+        _isSubmitting = true;
+        try
+        {
+            var result = await ApiClient.LoginAsync(new LoginRequest(_login.Trim(), _password));
+            if (!result.IsSuccess || result.Data is null)
+            {
+                _errorMessage = result.ErrorMessage ?? "Nie udało się zalogować.";
+                return;
+            }
+
+            AuthStateProvider.NotifyAuthenticated(result.Data);
+            Snackbar.Add($"Witaj ponownie, {result.Data.User.UserName}!", Severity.Success);
+            Navigation.NavigateTo("/", replace: true);
+        }
+        finally
+        {
+            _isSubmitting = false;
+        }
+    }
+}

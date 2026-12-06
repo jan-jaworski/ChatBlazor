@@ -1,0 +1,145 @@
+@implements IDisposable
+
+<MudPaper Elevation="2" Square="true" Class="pa-3">
+    <div class="d-flex align-end gap-2">
+        <MudTextField T="string"
+                      Value="_text"
+                      ValueChanged="OnTextChangedAsync"
+                      Placeholder="Napisz wiadomość... (Enter — wyślij, Shift+Enter — nowa linia)"
+                      Variant="Variant.Outlined"
+                      Margin="Margin.Dense"
+                      Lines="1"
+                      MaxLines="5"
+                      Sizing="InputSizing.Auto"
+                      Immediate="true"
+                      Disabled="@(Disabled || _isSending)"
+                      OnKeyDown="HandleKeyDownAsync"
+                      Class="flex-grow-1" />
+
+        <MudTooltip Text="Wyślij wiadomość">
+            <MudIconButton Icon="@Icons.Material.Filled.Send"
+                           Color="Color.Primary"
+                           Variant="Variant.Filled"
+                           Disabled="@(Disabled || _isSending || string.IsNullOrWhiteSpace(_text))"
+                           OnClick="SendAsync" />
+        </MudTooltip>
+    </div>
+</MudPaper>
+
+@code {
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public EventCallback<string> OnSendMessage { get; set; }
+    [Parameter] public EventCallback<bool> OnTypingChanged { get; set; }
+
+    private string _text = string.Empty;
+    private bool _isSending;
+    private bool _isTyping;
+    private DateTime _lastTypingSentUtc = DateTime.MinValue;
+    private CancellationTokenSource? _typingStopCts;
+
+    private async Task OnTextChangedAsync(string value)
+    {
+        _text = value;
+
+        if (string.IsNullOrWhiteSpace(_text))
+        {
+            await StopTypingAsync();
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        if (!_isTyping || (now - _lastTypingSentUtc).TotalSeconds >= 2)
+        {
+            _isTyping = true;
+            _lastTypingSentUtc = now;
+            await OnTypingChanged.InvokeAsync(true);
+        }
+
+        RestartTypingStopTimer();
+    }
+
+    private async Task HandleKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !e.ShiftKey)
+        {
+            await SendAsync();
+        }
+    }
+
+    private async Task SendAsync()
+    {
+        if (Disabled || _isSending)
+        {
+            return;
+        }
+
+        var content = _text.Trim();
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            _text = string.Empty;
+            return;
+        }
+
+        _isSending = true;
+        try
+        {
+            await StopTypingAsync();
+            _text = string.Empty;
+            await OnSendMessage.InvokeAsync(content);
+        }
+        finally
+        {
+            _isSending = false;
+        }
+    }
+
+    private void RestartTypingStopTimer()
+    {
+        _typingStopCts?.Cancel();
+        _typingStopCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _typingStopCts = cts;
+
+        _ = StopTypingAfterDelayAsync(cts);
+    }
+
+    private async Task StopTypingAfterDelayAsync(CancellationTokenSource cts)
+    {
+        try
+        {
+            await Task.Delay(2500, cts.Token);
+            if (!cts.Token.IsCancellationRequested && _isTyping)
+            {
+                _isTyping = false;
+                await InvokeAsync(() => OnTypingChanged.InvokeAsync(false));
+            }
+        }
+        catch (TaskCanceledException)
+        {
+            // Uzytkownik pisze dalej
+        }
+        catch (OperationCanceledException)
+        {
+            // Anulowano
+        }
+    }
+
+    private async Task StopTypingAsync()
+    {
+        _typingStopCts?.Cancel();
+        _typingStopCts?.Dispose();
+        _typingStopCts = null;
+
+        if (_isTyping)
+        {
+            _isTyping = false;
+            await OnTypingChanged.InvokeAsync(false);
+        }
+    }
+
+    public void Dispose()
+    {
+        _typingStopCts?.Cancel();
+        _typingStopCts?.Dispose();
+    }
+}

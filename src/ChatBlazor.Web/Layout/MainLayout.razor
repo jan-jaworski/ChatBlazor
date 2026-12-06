@@ -1,3 +1,96 @@
 ﻿@inherits LayoutComponentBase
+@inject ChatApiClient ApiClient
+@inject ChatHubClient HubClient
+@inject JwtAuthStateProvider AuthStateProvider
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
 
-@Body
+<MudThemeProvider @bind-IsDarkMode="_isDarkMode" Theme="_theme" />
+<MudPopoverProvider />
+<MudDialogProvider />
+<MudSnackbarProvider />
+
+<MudLayout>
+    <MudAppBar Elevation="1" Dense="true">
+        <MudIcon Icon="@Icons.Material.Filled.Forum" Class="mr-2" />
+        <MudText Typo="Typo.h6" Class="font-weight-medium">ChatBlazor</MudText>
+        <MudSpacer />
+
+        <MudTooltip Text="@(_isDarkMode ? "Przełącz na motyw jasny" : "Przełącz na motyw ciemny")">
+            <MudIconButton Icon="@(_isDarkMode ? Icons.Material.Filled.LightMode : Icons.Material.Filled.DarkMode)"
+                           Color="Color.Inherit"
+                           OnClick="ToggleTheme" />
+        </MudTooltip>
+
+        <AuthorizeView>
+            <Authorized>
+                <MudText Typo="Typo.body2" Class="mx-3 d-none d-sm-inline">
+                    @context.User.Identity?.Name
+                </MudText>
+                <MudButton Variant="Variant.Text"
+                           Color="Color.Inherit"
+                           StartIcon="@Icons.Material.Filled.Logout"
+                           Disabled="_isLoggingOut"
+                           OnClick="LogoutAsync">
+                    Wyloguj
+                </MudButton>
+            </Authorized>
+        </AuthorizeView>
+    </MudAppBar>
+
+    <MudMainContent>
+        @Body
+    </MudMainContent>
+</MudLayout>
+
+@code {
+    private bool _isDarkMode;
+    private bool _isLoggingOut;
+
+    private readonly MudTheme _theme = new()
+    {
+        PaletteLight = new PaletteLight
+        {
+            Primary = "#594AE2",
+            Secondary = "#00BFA5",
+            AppbarBackground = "#594AE2"
+        },
+        PaletteDark = new PaletteDark
+        {
+            Primary = "#7E6FFF",
+            Secondary = "#26A69A",
+            Surface = "#1E1E2D",
+            Background = "#151521",
+            BackgroundGray = "#2A2A3D",
+            AppbarBackground = "#1E1E2D",
+            DrawerBackground = "#1B1B29"
+        }
+    };
+
+    private void ToggleTheme()
+    {
+        _isDarkMode = !_isDarkMode;
+    }
+
+    private async Task LogoutAsync()
+    {
+        if (_isLoggingOut)
+        {
+            return;
+        }
+
+        _isLoggingOut = true;
+        try
+        {
+            await HubClient.StopAsync();
+            await ApiClient.LogoutAsync();
+            AuthStateProvider.NotifyLoggedOut();
+            Snackbar.Add("Wylogowano pomyślnie.", Severity.Info);
+            Navigation.NavigateTo("/login", replace: true);
+        }
+        finally
+        {
+            _isLoggingOut = false;
+        }
+    }
+}

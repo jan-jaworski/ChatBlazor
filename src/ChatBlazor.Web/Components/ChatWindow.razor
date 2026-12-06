@@ -1,0 +1,209 @@
+@inject IJSRuntime JS
+
+<div class="d-flex flex-column" style="height: 100%;">
+    @if (ActiveChat is null)
+    {
+        <div class="d-flex flex-column justify-center align-center flex-grow-1 pa-6 text-center">
+            <MudHidden Breakpoint="Breakpoint.MdAndUp">
+                <MudButton Variant="Variant.Outlined"
+                           Color="Color.Primary"
+                           StartIcon="@Icons.Material.Filled.Menu"
+                           Class="mb-4"
+                           OnClick="OnToggleDrawer">
+                    Otwórz listę konwersacji
+                </MudButton>
+            </MudHidden>
+            <MudIcon Icon="@Icons.Material.Filled.ChatBubbleOutline" Size="Size.Large" Color="Color.Secondary" Class="mb-3" />
+            <MudText Typo="Typo.h6" GutterBottom="true">Wybierz rozmowę</MudText>
+            <MudText Typo="Typo.body2" Color="Color.Secondary">
+                Wybierz istniejącą konwersację z listy po lewej lub wyszukaj użytkownika, aby rozpocząć nowy czat.
+            </MudText>
+        </div>
+    }
+    else
+    {
+        <MudPaper Elevation="1" Square="true" Class="px-4 py-3 d-flex align-center gap-3">
+            <MudHidden Breakpoint="Breakpoint.MdAndUp">
+                <MudIconButton Icon="@Icons.Material.Filled.Menu"
+                               Edge="Edge.Start"
+                               OnClick="OnToggleDrawer" />
+            </MudHidden>
+
+            <MudAvatar Color="@(ActiveChat.IsGroup ? Color.Secondary : Color.Primary)" Size="Size.Medium">
+                @if (ActiveChat.IsGroup)
+                {
+                    <MudIcon Icon="@Icons.Material.Filled.Group" Size="Size.Small" />
+                }
+                else
+                {
+                    @GetInitial(ActiveChat.DisplayName)
+                }
+            </MudAvatar>
+
+            <div class="flex-grow-1" style="min-width: 0;">
+                <MudText Typo="Typo.subtitle1" Class="font-weight-medium text-truncate">
+                    @ActiveChat.DisplayName
+                </MudText>
+
+                @if (ActiveChat.IsGroup)
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Secondary" Class="text-truncate">
+                        @FormatParticipants(ActiveChat.Participants)
+                    </MudText>
+                }
+                else
+                {
+                    <div class="d-flex align-center gap-1">
+                        <span class="status-dot @(ActiveChat.IsOnline ? "status-dot-online" : "status-dot-offline")"></span>
+                        <MudText Typo="Typo.caption" Color="@(ActiveChat.IsOnline ? Color.Success : Color.Secondary)">
+                            @(ActiveChat.IsOnline ? "Online" : "Offline")
+                        </MudText>
+                    </div>
+                }
+            </div>
+        </MudPaper>
+
+        <div @ref="_messagesContainer" class="chat-messages-scroll">
+            @if (IsLoadingMessages)
+            {
+                <div class="d-flex justify-center align-center" style="height: 100%;">
+                    <MudProgressCircular Indeterminate="true" Color="Color.Primary" />
+                </div>
+            }
+            else
+            {
+                @if (HasMoreMessages)
+                {
+                    <div class="d-flex justify-center mb-4">
+                        <MudButton Variant="Variant.Outlined"
+                                   Color="Color.Primary"
+                                   Size="Size.Small"
+                                   Disabled="IsLoadingOlder"
+                                   OnClick="OnLoadOlderMessages">
+                            @if (IsLoadingOlder)
+                            {
+                                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                                <span>Ładowanie...</span>
+                            }
+                            else
+                            {
+                                <span>Załaduj starsze wiadomości</span>
+                            }
+                        </MudButton>
+                    </div>
+                }
+
+                @if (Messages.Count == 0)
+                {
+                    <MudText Typo="Typo.body2" Color="Color.Secondary" Align="Align.Center" Class="mt-8">
+                        Brak wiadomości w tej rozmowie. Napisz pierwszą wiadomość!
+                    </MudText>
+                }
+                else
+                {
+                    <div class="d-flex flex-column gap-2">
+                        @foreach (var message in Messages)
+                        {
+                            var isOwn = message.SenderId == CurrentUserId;
+                            <div class="d-flex flex-column @(isOwn ? "align-end" : "align-start")">
+                                @if (!isOwn && ActiveChat.IsGroup)
+                                {
+                                    <MudText Typo="Typo.caption" Color="Color.Secondary" Class="ml-2 mb-1">
+                                        @message.SenderName
+                                    </MudText>
+                                }
+
+                                <div class="message-bubble @(isOwn ? "message-bubble-own" : "message-bubble-other")">
+                                    <MudText Typo="Typo.body2" Style="color: inherit;">@message.Content</MudText>
+                                </div>
+
+                                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mx-2 mt-1">
+                                    @FormatMessageTime(message.CreatedAt)
+                                </MudText>
+                            </div>
+                        }
+                    </div>
+                }
+            }
+        </div>
+
+        <div class="px-4" style="min-height: 24px;">
+            @if (TypingUserNames.Count > 0)
+            {
+                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="font-italic">
+                    @FormatTypingText(TypingUserNames)
+                </MudText>
+            }
+        </div>
+
+        <MessageInput Disabled="IsLoadingMessages"
+                      OnSendMessage="OnSendMessage"
+                      OnTypingChanged="OnTypingChanged" />
+    }
+</div>
+
+@code {
+    [Parameter] public ChatSummaryDto? ActiveChat { get; set; }
+    [Parameter] public IReadOnlyList<MessageDto> Messages { get; set; } = [];
+    [Parameter] public Guid CurrentUserId { get; set; }
+    [Parameter] public bool IsLoadingMessages { get; set; }
+    [Parameter] public bool IsLoadingOlder { get; set; }
+    [Parameter] public bool HasMoreMessages { get; set; }
+    [Parameter] public IReadOnlyList<string> TypingUserNames { get; set; } = [];
+    [Parameter] public int ScrollTrigger { get; set; }
+    [Parameter] public EventCallback OnLoadOlderMessages { get; set; }
+    [Parameter] public EventCallback<string> OnSendMessage { get; set; }
+    [Parameter] public EventCallback<bool> OnTypingChanged { get; set; }
+    [Parameter] public EventCallback OnToggleDrawer { get; set; }
+
+    private ElementReference _messagesContainer;
+    private int _lastScrollTrigger;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (ActiveChat is not null && ScrollTrigger != _lastScrollTrigger)
+        {
+            _lastScrollTrigger = ScrollTrigger;
+            try
+            {
+                await JS.InvokeVoidAsync("chatHelpers.scrollToBottom", _messagesContainer);
+            }
+            catch (JSException)
+            {
+                // Kontener mogl zostac odmontowany w trakcie przejscia
+            }
+        }
+    }
+
+    private static string GetInitial(string name) =>
+        string.IsNullOrWhiteSpace(name) ? "?" : name.Trim()[0].ToString().ToUpperInvariant();
+
+    private static string FormatParticipants(IReadOnlyList<UserDto> participants)
+    {
+        if (participants.Count == 0)
+        {
+            return "Grupa";
+        }
+
+        var names = string.Join(", ", participants.Select(p => p.UserName));
+        return $"Uczestnicy ({participants.Count}): {names}";
+    }
+
+    private static string FormatMessageTime(DateTime utcTime)
+    {
+        var local = DateTime.SpecifyKind(utcTime, DateTimeKind.Utc).ToLocalTime();
+        return local.Date == DateTime.Today
+            ? local.ToString("HH:mm")
+            : local.ToString("dd.MM.yyyy HH:mm");
+    }
+
+    private static string FormatTypingText(IReadOnlyList<string> names)
+    {
+        if (names.Count == 1)
+        {
+            return $"{names[0]} pisze...";
+        }
+
+        return $"{string.Join(", ", names)} piszą...";
+    }
+}
